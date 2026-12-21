@@ -17,13 +17,12 @@ export class AgentService {
         // private readonly config: ConfigService,
         private readonly llmService: LlmService,
         private readonly skillRegstryService: SkillRegistryService,
-        private readonly toolsRegistryService:ToolsRegistryService
+        private readonly toolsRegistryService: ToolsRegistryService
 
 
     ) { }
 
     async run(message: string): Promise<object> {
-
 
 
         // 2. Select Skill
@@ -37,12 +36,15 @@ export class AgentService {
         const selectedSkill =
             this.skillRegstryService.getSkill(skill_name);
 
-        if (!selectedSkill) throw new BadRequestException("No suitable skill found");
+        if (!selectedSkill)  {
+            return {Reply: "No Matchted Skill for your Request"}
+        }
+            // throw new BadRequestException("No suitable skill found");
 
         // 3. Get Model
         //4. Instructions
-
-        const instructions = `${selectedSkill.instructions}`;
+        const instructions = this.skillRegstryService.getInstructions(skill_name)
+        // const instructions = Instructions;
         // 5.Initial Input
         const input: OpenAI.Responses.ResponseInputItem[] = [
             { role: 'user', content: message }
@@ -77,29 +79,29 @@ export class AgentService {
             input.push(...calls)
 
             // 11. Exceute tools
-            for(const call of calls){
-                let result : unknown;
+            for (const call of calls) {
+                let result: unknown;
                 try {
-                    const args:unknown = JSON.parse(call.arguments)
-                    if(args === null || typeof args !='object' || Array.isArray(args))
+                    const args: unknown = JSON.parse(call.arguments)
+                    if (args === null || typeof args != 'object' || Array.isArray(args))
                         throw new Error('Invalid too argument');
                     result = await this.toolsRegistryService.execute(
-                        call.name, args as Record<string,unknown>
+                        call.name, args as Record<string, unknown>
                     );
                 } catch (error) {
                     result = {
-                        error: error instanceof Error?
-                        error.message
-                        :'Tool execution Failed'
+                        error: error instanceof Error ?
+                            error.message
+                            : 'Tool execution Failed'
                     }
-                    
+
                 }
 
                 // 12. Append tool output 
                 input.push({
-                    type:'function_call_output',
-                    call_id:call.call_id,
-                    output:JSON.stringify(result ?? null)
+                    type: 'function_call_output',
+                    call_id: call.call_id,
+                    output: JSON.stringify(result ?? null)
                 })
             }
 
