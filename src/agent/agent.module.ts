@@ -7,10 +7,11 @@ import { ToolsModule } from '../tools/tools.module.js';
 import { SkillsModule } from '../skills/skills.module.js';
 import { ToolsRegistryService } from '../tools/tools-registery.service.js';
 import { SkillRegistryService } from '../skills/skill-register.service.js';
+import { MemoryModule } from '../memory/memory.module.js';
 
 @Module({
-  imports:[LlmModule,ToolsModule,SkillsModule],
-  providers:[AgentService,ToolsRegistryService,LlmService,SkillRegistryService],
+  imports:[LlmModule,ToolsModule,SkillsModule,MemoryModule],
+  providers:[AgentService],
 
   controllers: [AgentController]
 })

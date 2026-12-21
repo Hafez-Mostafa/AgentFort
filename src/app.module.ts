@@ -11,13 +11,15 @@ import { SkillsService } from './skills/skills.service.js';
 import { SkillsModule } from './skills/skills.module.js';
 import { ConfigModule } from '@nestjs/config';
 import { ToolsRegistryService } from './tools/tools-registery.service.js';
+import { MemoryService } from './memory/memory.service.js';
+import { MemoryModule } from './memory/memory.module.js';
 
 @Module({
   imports: [ConfigModule.forRoot({ isGlobal: true }),
-    AgentModule, LlmModule, ToolsModule, SkillsModule],
+    AgentModule, LlmModule, ToolsModule, SkillsModule, MemoryModule],
   controllers: [AppController],
   providers: [AppService, AgentService, LlmService, 
     ToolsRegistryService,
-    ToolsService, SkillsService],
+    ToolsService, SkillsService, MemoryService],
 })
 export class AppModule {}

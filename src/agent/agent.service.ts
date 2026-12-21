@@ -1,119 +1,156 @@
-import { BadRequestException, Injectable, InternalServerErrorException, ServiceUnavailableException } from '@nestjs/common';
-// LlmService
-import { LlmService } from '../llm/llm.service.js';
-// SkillRegistryService
-import { SkillRegistryService } from '../skills/skill-register.service.js';
-// ConfigService
-import { ConfigService } from '@nestjs/config';
-import OpenAI from 'openai';
-// ToolsRegistryService
-import { ToolsRegistryService } from '../tools/tools-registery.service.js';
 
+import {
+    Injectable,
+    InternalServerErrorException,
+    ServiceUnavailableException,
+} from '@nestjs/common';
+
+import OpenAI from 'openai';
+
+import { LlmService } from '../llm/llm.service.js';
+import { SkillRegistryService } from '../skills/skill-register.service.js';
+import { ToolsRegistryService } from '../tools/tools-registery.service.js';
+import { MemoryService } from '../memory/memory.service.js';
 
 @Injectable()
 export class AgentService {
 
     constructor(
-        // private readonly config: ConfigService,
         private readonly llmService: LlmService,
-        private readonly skillRegstryService: SkillRegistryService,
-        private readonly toolsRegistryService: ToolsRegistryService
-
-
+        private readonly skillRegistryService: SkillRegistryService,
+        private readonly toolsRegistryService: ToolsRegistryService,
+        private readonly memoryService: MemoryService
     ) { }
 
-    async run(message: string): Promise<object> {
+    async run(
+        message: string,
+        conversationId: string
+    ): Promise<object> {
 
-
+        // 1. Get conversation history
+        const historyBeforeRun =
+            this.memoryService.getHistory(conversationId);
+        console.log('Hier is your History', historyBeforeRun)
         // 2. Select Skill
-
-
-        const skill_name =
-            await this.llmService.selectSkill(
-                message, this.skillRegstryService.getDefinition()
-            );
+        const skillName = await this.llmService.selectSkill(
+            message,
+            this.skillRegistryService.getDefinition(),
+        );
 
         const selectedSkill =
-            this.skillRegstryService.getSkill(skill_name);
+            skillName && skillName !== 'none'
+                ? this.skillRegistryService.getSkill(skillName)
+                : undefined;
 
-        if (!selectedSkill)  {
-            return {Reply: "No Matchted Skill for your Request"}
-        }
-            // throw new BadRequestException("No suitable skill found");
+        // 3. Instructions
+        const instructions = selectedSkill
+            ? this.skillRegistryService.getInstructions(selectedSkill.name)
+            : 'You are a helpful assistant. Answer clearly and concisely.';
 
-        // 3. Get Model
-        //4. Instructions
-        const instructions = this.skillRegstryService.getInstructions(skill_name)
-        // const instructions = Instructions;
-        // 5.Initial Input
+        // 4. Initial Input
         const input: OpenAI.Responses.ResponseInputItem[] = [
-            { role: 'user', content: message }
+            ...historyBeforeRun,
+            { role: 'user', content: message },
         ];
+
         const maxIterations = 5;
         let iteration = 0;
 
-        // 6. Agent Loop
+        // 5. Agent Loop
         while (iteration < maxIterations) {
+
             iteration++;
 
-            const reply = await this.llmService.generateLlm(input, instructions);
-            // 7. Check reply
-            if (reply.status !== 'completed') throw new InternalServerErrorException(
-                `Reply Status: ${reply.status}`);
+            const reply = await this.llmService.generateLlm(
+                input,
+                instructions
+            );
 
-            // 8. Extract tool calls
+            if (reply.status !== 'completed') {
+                throw new InternalServerErrorException(
+                    `Reply Status: ${reply.status}`
+                );
+            }
+
+            // Append model output
+            input.push(
+                ...(reply.output as unknown as OpenAI.Responses.ResponseInputItem[])
+            );
+
+            // Detect function calls
             const calls = reply.output.filter(
                 (item): item is OpenAI.Responses.ResponseFunctionToolCall =>
                     item.type === 'function_call'
             );
-            // 9. Return final reply
+
+            // 6. Final response
             if (calls.length === 0) {
+
+                this.memoryService.saveHistory(
+                    conversationId,
+                    [
+                        ...historyBeforeRun,
+                        { role: 'user', content: message },
+                        { role: 'assistant', content: reply.output_text ?? '' },
+                    ]
+                );
+
                 return {
                     reply: reply.output_text,
-                    skill: selectedSkill.name,
+                    skill: selectedSkill?.name ?? 'none',
                     iterations: iteration,
-
+                    conversationId
                 };
             }
-            // 10. Preserve model output 
-            input.push(...calls)
+            // console.log(historyBeforeRun)
 
-            // 11. Exceute tools
+            // 7. Execute tools
             for (const call of calls) {
+
                 let result: unknown;
+
                 try {
-                    const args: unknown = JSON.parse(call.arguments)
-                    if (args === null || typeof args != 'object' || Array.isArray(args))
-                        throw new Error('Invalid too argument');
-                    result = await this.toolsRegistryService.execute(
-                        call.name, args as Record<string, unknown>
-                    );
-                } catch (error) {
-                    result = {
-                        error: error instanceof Error ?
-                            error.message
-                            : 'Tool execution Failed'
+                    const parsed: unknown = JSON.parse(call.arguments);
+
+                    if (
+                        parsed === null ||
+                        typeof parsed !== 'object' ||
+                        Array.isArray(parsed)
+                    ) {
+                        throw new Error('Invalid tool arguments');
                     }
 
+                    result = await this.toolsRegistryService.execute(
+                        call.name,
+                        parsed as Record<string, unknown>
+                    );
+
+                } catch (error) {
+
+                    result = {
+                        error: error instanceof Error
+                            ? error.message
+                            : 'Tool execution failed',
+                    };
                 }
 
-                // 12. Append tool output 
                 input.push({
                     type: 'function_call_output',
                     call_id: call.call_id,
-                    output: JSON.stringify(result ?? null)
-                })
+                    output: JSON.stringify(result ?? null),
+                });
             }
-
-
-
         }
 
-
-
-
-        throw new ServiceUnavailableException(`Max agent iteraions reached ${iteration}`)
+        throw new ServiceUnavailableException(
+            `Max agent iterations reached: ${iteration}`
+        );
     }
-
-
 }
+
+
+
+
+
+
+
