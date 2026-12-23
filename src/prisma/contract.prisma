@@ -1,0 +1,30 @@
+
+// use prisma-8
+
+capabilities {
+  +postgres17
+  +postgresDriver
+}
+
+model Conversation {
+  id        Uuid     @id @onCreate(uuid())
+  messages  Message[]
+  createdAt DateTime @default(now()) @onCreate(now())
+  updatedAt temporal.UpdatedAt
+}
+
+model Message {
+  id             Int          @id @default(autoincrement())
+  conversationId Uuid
+  type           String
+  role           String?
+  payload        Json(storage: jsonb)
+  createdAt      DateTime     @default(now()) @onCreate(now())
+
+  conversation Conversation @relation(
+    fields: [conversationId],
+    references: [id]
+  )
+
+  @@index([conversationId, id])
+}

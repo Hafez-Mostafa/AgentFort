@@ -11,7 +11,8 @@ import { LlmService } from '../llm/llm.service.js';
 import { SkillRegistryService } from '../skills/skill-register.service.js';
 import { ToolsRegistryService } from '../tools/tools-registery.service.js';
 import { MemoryService } from '../memory/memory.service.js';
-
+import { isUUID } from 'class-validator';
+import { BadRequestException } from '@nestjs/common';
 @Injectable()
 export class AgentService {
 
@@ -26,11 +27,23 @@ export class AgentService {
         message: string,
         conversationId: string
     ): Promise<object> {
-
+        const historyLimit = 30;
         // 1. Get conversation history
+        if (!isUUID(conversationId)) {
+            throw new BadRequestException('Invalid conversationId');
+        }
+
         const historyBeforeRun =
-            this.memoryService.getHistory(conversationId);
+            await this.memoryService.getHistory(conversationId, historyLimit);
         console.log('Hier is your History', historyBeforeRun)
+
+        const initialUserItem: OpenAI.Responses.ResponseInputItem = {
+            role: 'user', content: message
+        }
+
+        const newHistoryItems: OpenAI.Responses.ResponseInputItem[] = [
+            initialUserItem
+        ]
         // 2. Select Skill
         const skillName = await this.llmService.selectSkill(
             message,
@@ -50,8 +63,7 @@ export class AgentService {
         // 4. Initial Input
         const input: OpenAI.Responses.ResponseInputItem[] = [
             ...historyBeforeRun,
-            { role: 'user', content: message },
-        ];
+            initialUserItem];
 
         const maxIterations = 5;
         let iteration = 0;
@@ -67,15 +79,18 @@ export class AgentService {
             );
 
             if (reply.status !== 'completed') {
-                throw new InternalServerErrorException(
+                throw new InternalServerErrorException( //The HTTP response status code will be 500.
+
                     `Reply Status: ${reply.status}`
                 );
             }
+            const modelOutPutItems =
+                reply.output as unknown as OpenAI.Responses.ResponseInputItem[] //Create and manage model responses.;
 
             // Append model output
-            input.push(
-                ...(reply.output as unknown as OpenAI.Responses.ResponseInputItem[])
-            );
+            input.push(...(modelOutPutItems));
+            newHistoryItems.push(...(modelOutPutItems));
+
 
             // Detect function calls
             const calls = reply.output.filter(
@@ -86,14 +101,15 @@ export class AgentService {
             // 6. Final response
             if (calls.length === 0) {
 
-                this.memoryService.saveHistory(
-                    conversationId,
-                    [
-                        ...historyBeforeRun,
-                        { role: 'user', content: message },
-                        { role: 'assistant', content: reply.output_text ?? '' },
-                    ]
-                );
+                // await this.memoryService.saveHistory(
+                //     conversationId,
+                // [
+                //     ...historyBeforeRun,
+                //     { role: 'user', content: message },
+                //     { role: 'assistant', content: reply.output_text ?? '' },
+                // ]
+                await this.memoryService.saveHistory(conversationId, newHistoryItems);
+                // );
 
                 return {
                     reply: reply.output_text,
@@ -111,12 +127,14 @@ export class AgentService {
 
                 try {
                     const parsed: unknown = JSON.parse(call.arguments);
+                    console.log("parsed", parsed)
 
                     if (
                         parsed === null ||
                         typeof parsed !== 'object' ||
                         Array.isArray(parsed)
                     ) {
+                        console.log('Invalid tool arguments')
                         throw new Error('Invalid tool arguments');
                     }
 
@@ -134,11 +152,18 @@ export class AgentService {
                     };
                 }
 
-                input.push({
+                // input.push({
+                //     type: 'function_call_output',
+                //     call_id: call.call_id,
+                //     output: JSON.stringify(result ?? null),
+                // });
+                const toolOutputItem: OpenAI.Responses.ResponseInputItem = {
                     type: 'function_call_output',
                     call_id: call.call_id,
                     output: JSON.stringify(result ?? null),
-                });
+                };
+                input.push(toolOutputItem);
+                newHistoryItems.push(toolOutputItem);
             }
         }
 
